@@ -76,89 +76,192 @@ const Vision = (() => {
     return [{ x: ix, y: iy }, { x: w - ix, y: iy }, { x: w - ix, y: h - iy }, { x: ix, y: h - iy }];
   }
 
-  /* ---------- rilevamento ---------- */
-  // imageData: ImageData piccola (~300-800 px). Ritorna quad ordinato in coordinate di imageData, o null.
+  /* ---------- rilevamento ----------
+     1) genera molti quadrilateri candidati (contorni + combinazioni di linee rette di Hough)
+     2) dà a ognuno un punteggio in base a quanto i 4 lati coincidono con un bordo reale
+        (contrasto netto e di segno coerente tra interno ed esterno lungo tutto il lato)
+     3) tiene il migliore. */
+  // parametri del punteggio (tarati su un banco di prova di scene sintetiche)
+  const T = { ct: 9, signed: false, minMean: 0.55, minMin: 0, weakT: 0.35, meanExp: 2, minW: 0.5, areaExp: 0.7, darkPen: 1, debug: false,
+    hLo: 12, hHi: 40, med: 7, medAll: 0, hVote: 0.05, hMin: 0.08, hGap: 0.04, nLines: 30 };
+
+  function sampleGray(g, W, H, x, y) {
+    const xi = x | 0, yi = y | 0;
+    if (x < 0 || y < 0 || xi >= W - 1 || yi >= H - 1) return -1;
+    const fx = x - xi, fy = y - yi, i = yi * W + xi;
+    return (g[i] * (1 - fx) + g[i + 1] * fx) * (1 - fy) + (g[i + W] * (1 - fx) + g[i + W + 1] * fx) * fy;
+  }
+
+  // supporto di un lato: frazione di campioni con contrasto netto e di segno coerente
+  function sideSupport(g, W, H, p, q, cx, cy, d) {
+    const len = Math.hypot(q.x - p.x, q.y - p.y);
+    let nx = -(q.y - p.y) / len, ny = (q.x - p.x) / len;
+    const mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2;
+    if ((cx - mx) * nx + (cy - my) * ny < 0) { nx = -nx; ny = -ny; } // n verso l'interno
+    const N = 28;
+    let pos = 0, neg = 0, valid = 0;
+    for (let k = 0; k < N; k++) {
+      const t = 0.06 + 0.88 * k / (N - 1);
+      const x = p.x + (q.x - p.x) * t, y = p.y + (q.y - p.y) * t;
+      let best = 0, any = false;
+      for (const s of [-1.5, 0, 1.5]) {
+        const a = sampleGray(g, W, H, x + nx * (s + d), y + ny * (s + d));
+        const b = sampleGray(g, W, H, x + nx * (s - d), y + ny * (s - d));
+        if (a < 0 || b < 0) continue;
+        any = true;
+        const c = a - b;
+        if (Math.abs(c) > Math.abs(best)) best = c;
+      }
+      if (!any) continue; // fuori immagine
+      valid++;
+      if (best > T.ct) pos++; else if (best < -T.ct) neg++;
+    }
+    // valore con segno: >0 interno più chiaro, <0 interno più scuro; campioni incoerenti penalizzano
+    const v = T.signed ? (pos - neg) / Math.max(1, valid) : Math.max(pos, neg) / Math.max(1, valid);
+    return valid < N * 0.5 ? v * 0.5 : v; // lato quasi tutto fuori dalla foto
+  }
+
+  function scoreQuad(g, W, H, q, frameA) {
+    const cx = (q[0].x + q[1].x + q[2].x + q[3].x) / 4, cy = (q[0].y + q[1].y + q[2].y + q[3].y) / 4;
+    const d = Math.max(2, Math.min(W, H) / 160);
+    const raw = [0, 1, 2, 3].map(i => sideSupport(g, W, H, q[i], q[(i + 1) % 4], cx, cy, d));
+    // un foglio vero è più chiaro (o più scuro) dello sfondo lungo TUTTO il perimetro
+    const sign = T.signed ? (Math.sign(raw.reduce((a, b) => a + b, 0)) || 1) : 1;
+    const s = raw.map(v => Math.max(0, v * sign));
+    const mean = (s[0] + s[1] + s[2] + s[3]) / 4, min = Math.min(...s);
+    if (mean < T.minMean || min < T.minMin || s.filter(v => v < T.weakT).length > 1) return 0;
+    return Math.pow(mean, T.meanExp) * (1 - T.minW + T.minW * min) * Math.pow(quadArea(q) / frameA, T.areaExp) * (sign > 0 ? 1 : T.darkPen);
+  }
+
+  function lineFromSeg(x1, y1, x2, y2) {
+    let th = Math.atan2(y2 - y1, x2 - x1);
+    if (th < 0) th += Math.PI;
+    if (th >= Math.PI) th -= Math.PI;
+    const nx = -Math.sin(th), ny = Math.cos(th);
+    return { th, nx, ny, rho: nx * x1 + ny * y1, len: Math.hypot(x2 - x1, y2 - y1) };
+  }
+  function intersect(a, b) {
+    const det = a.nx * b.ny - a.ny * b.nx;
+    if (Math.abs(det) < 1e-6) return null;
+    return { x: (a.rho * b.ny - a.ny * b.rho) / det, y: (a.nx * b.rho - a.rho * b.nx) / det };
+  }
+  const angDiff = (a, b) => { const d = Math.abs(a - b) % Math.PI; return Math.min(d, Math.PI - d); };
+
+  // imageData: ImageData piccola (~300-600 px). Ritorna quad ordinato in coordinate di imageData, o null.
   function detect(imageData) {
     if (!ready) return null;
     const cv = window.cv;
-    const W = imageData.width, H = imageData.height, frameA = W * H;
-    const minA = frameA * 0.10;
+    const W = imageData.width, H = imageData.height, frameA = W * H, mn = Math.min(W, H);
+    const minA = frameA * 0.08;
     const mats = [];
     const M = m => (mats.push(m), m);
-    let best = null;
+    const cands = [];
 
-    const consider = (pts) => {
+    const addCand = pts => {
       const q = orderPts(pts);
+      for (const p of q) if (p.x < -0.03 * W || p.x > 1.03 * W || p.y < -0.03 * H || p.y > 1.03 * H) return;
       if (!isConvex(q)) return;
       const a = quadArea(q);
-      if (a < minA || a > frameA * 0.985) return;
-      // scarta quadrilateri molto deformati (angoli troppo stretti)
+      if (a < minA || a > frameA * 0.995) return;
       for (let i = 0; i < 4; i++) {
         const p = q[i], a1 = q[(i + 3) % 4], b1 = q[(i + 1) % 4];
-        const v1 = { x: a1.x - p.x, y: a1.y - p.y }, v2 = { x: b1.x - p.x, y: b1.y - p.y };
-        const cos = (v1.x * v2.x + v1.y * v2.y) / (Math.hypot(v1.x, v1.y) * Math.hypot(v2.x, v2.y));
-        if (Math.abs(cos) > 0.6) return; // angolo < ~53° o > ~127°
+        const v1x = a1.x - p.x, v1y = a1.y - p.y, v2x = b1.x - p.x, v2y = b1.y - p.y;
+        const l1 = Math.hypot(v1x, v1y), l2 = Math.hypot(v2x, v2y);
+        if (l2 < mn * 0.12) return;
+        if (Math.abs((v1x * v2x + v1y * v2y) / (l1 * l2)) > 0.72) return; // angoli tra ~44° e ~136°
       }
-      if (!best || a > best.a) best = { a, q };
+      cands.push(q);
     };
 
-    const scan = (bin) => {
+    const fromContours = bin => {
       const contours = M(new cv.MatVector()), hier = M(new cv.Mat());
       cv.findContours(bin, contours, hier, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
       for (let i = 0; i < contours.size(); i++) {
         const c = contours.get(i);
-        const area = cv.contourArea(c);
-        if (area < minA * 0.8) { c.delete(); continue; }
+        if (cv.contourArea(c) < minA * 0.7) { c.delete(); continue; }
         const hull = new cv.Mat();
         cv.convexHull(c, hull, false, true);
-        const peri = cv.arcLength(hull, true);
-        for (const eps of [0.02, 0.035, 0.05, 0.08]) {
-          const ap = new cv.Mat();
-          cv.approxPolyDP(hull, ap, eps * peri, true);
-          if (ap.rows === 4) {
-            const d = ap.data32S;
-            consider([{ x: d[0], y: d[1] }, { x: d[2], y: d[3] }, { x: d[4], y: d[5] }, { x: d[6], y: d[7] }]);
+        const peri = cv.arcLength(c, true);
+        for (const src of [c, hull]) {
+          for (const eps of [0.015, 0.03, 0.05, 0.08]) {
+            const ap = new cv.Mat();
+            cv.approxPolyDP(src, ap, eps * peri, true);
+            const n = ap.rows;
+            if (n === 4) { const d = ap.data32S; addCand([{ x: d[0], y: d[1] }, { x: d[2], y: d[3] }, { x: d[4], y: d[5] }, { x: d[6], y: d[7] }]); }
             ap.delete();
-            break;
+            if (n <= 4) break;
           }
-          const tooFew = ap.rows < 4;
-          ap.delete();
-          if (tooFew) break;
         }
         hull.delete(); c.delete();
       }
     };
 
+    let best = null;
     try {
       const src = M(cv.matFromImageData(imageData));
       const gray = M(new cv.Mat());
       cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
-      cv.GaussianBlur(gray, gray, new cv.Size(5, 5), 0);
+      // cancella il testo (scuro e sottile) prima di cercare i bordi
+      const k = Math.max(3, Math.round(mn / 70)) | 1;
+      const kText = M(cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(k, k)));
+      const clean = M(new cv.Mat());
+      cv.morphologyEx(gray, clean, cv.MORPH_CLOSE, kText);
+      if (T.medAll) cv.medianBlur(clean, clean, T.medAll);
+      cv.GaussianBlur(clean, clean, new cv.Size(5, 5), 0);
 
-      // soglie Canny automatiche dalla mediana
-      const hist = new Uint32Array(256), gd = gray.data;
-      for (let i = 0; i < gd.length; i++) hist[gd[i]]++;
-      let acc = 0, med = 127;
-      for (let i = 0; i < 256; i++) { acc += hist[i]; if (acc >= gd.length / 2) { med = i; break; } }
-      const lo = Math.max(10, 0.5 * med), hi = Math.min(255, Math.max(lo + 30, 1.2 * med));
+      const k3 = M(cv.Mat.ones(3, 3, cv.CV_8U));
+      const eHi = M(new cv.Mat()), eLo = M(new cv.Mat());
+      cv.Canny(clean, eHi, 40, 110);
+      cv.Canny(clean, eLo, 12, 40);
+      const eHiD = M(new cv.Mat());
+      cv.dilate(eHi, eHiD, k3);
+      fromContours(eHiD);
+      const eLoD = M(new cv.Mat());
+      cv.dilate(eLo, eLoD, k3);
+      fromContours(eLoD);
+      const th = M(new cv.Mat());
+      cv.threshold(clean, th, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU);
+      fromContours(th);
 
-      const kernel = M(cv.Mat.ones(3, 3, cv.CV_8U));
-      const edges = M(new cv.Mat());
-      cv.Canny(gray, edges, lo, hi);
-      cv.dilate(edges, edges, kernel, new cv.Point(-1, -1), 2);
-      scan(edges);
-
-      if (!best) {
-        const edges2 = M(new cv.Mat());
-        cv.Canny(gray, edges2, 20, 60);
-        cv.morphologyEx(edges2, edges2, cv.MORPH_CLOSE, kernel, new cv.Point(-1, -1), 3);
-        scan(edges2);
+      // linee rette (Hough) combinate a 4 a 4: trovano il foglio anche se un oggetto ne tocca il bordo
+      const segs = M(new cv.Mat());
+      const eH = M(new cv.Mat());
+      let hsrc = clean;
+      if (T.med) { hsrc = M(new cv.Mat()); cv.medianBlur(clean, hsrc, T.med); }
+      cv.Canny(hsrc, eH, T.hLo, T.hHi);
+      cv.HoughLinesP(eH, segs, 1, Math.PI / 180, Math.round(mn * T.hVote), mn * T.hMin, mn * T.hGap);
+      const sd = segs.data32S, lines = [];
+      for (let i = 0; i < segs.rows; i++) {
+        const L = lineFromSeg(sd[i * 4], sd[i * 4 + 1], sd[i * 4 + 2], sd[i * 4 + 3]);
+        const c = lines.find(o => angDiff(o.th, L.th) < 0.07 && Math.abs((o.nx * L.nx + o.ny * L.ny > 0 ? 1 : -1) * L.rho - o.rho) < mn * 0.02);
+        if (c) c.total += L.len; else { L.total = L.len; lines.push(L); }
       }
-      if (!best) {
-        const th = M(new cv.Mat());
-        cv.threshold(gray, th, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU);
-        cv.morphologyEx(th, th, cv.MORPH_OPEN, kernel, new cv.Point(-1, -1), 2);
-        scan(th);
+      lines.sort((a, b) => b.total - a.total);
+      if (T.debug) T.lastLines = lines.map(l => ({ th: l.th, rho: l.rho, nx: l.nx, ny: l.ny, total: l.total }));
+      const top = lines.slice(0, T.nLines);
+      const pairs = [];
+      for (let i = 0; i < top.length; i++) for (let j = i + 1; j < top.length; j++) {
+        const a = top[i], b = top[j];
+        if (angDiff(a.th, b.th) >= 0.6) continue;
+        // distanza tra le due linee misurata al centro dell'immagine: lati opposti del foglio sono lontani
+        const sg = a.nx * b.nx + a.ny * b.ny > 0 ? 1 : -1;
+        const c0 = a.nx * W / 2 + a.ny * H / 2 - a.rho, c1 = sg * (b.nx * W / 2 + b.ny * H / 2) - sg * b.rho;
+        if (Math.abs(c0 - c1) < mn * 0.18) continue;
+        pairs.push([a, b]);
+      }
+      for (let i = 0; i < pairs.length; i++) for (let j = i + 1; j < pairs.length; j++) {
+        const [a, b] = pairs[i], [c, d] = pairs[j];
+        if (angDiff(a.th, c.th) < 0.7 || angDiff(b.th, d.th) < 0.7) continue;
+        const p1 = intersect(a, c), p2 = intersect(a, d), p3 = intersect(b, d), p4 = intersect(b, c);
+        if (p1 && p2 && p3 && p4) addCand([p1, p2, p3, p4]);
+      }
+
+      const g = clean.data;
+      const dbg = T.debug ? (T.last = []) : null;
+      for (const q of cands) {
+        const s = scoreQuad(g, W, H, q, frameA);
+        if (dbg) dbg.push({ q, s });
+        if (s > 0 && (!best || s > best.s)) best = { s, q };
       }
     } catch (e) {
       console.warn('detect error', e);
@@ -179,6 +282,90 @@ const Vision = (() => {
     ctx.drawImage(source, 0, 0, w, h);
     const q = detect(ctx.getImageData(0, 0, w, h));
     return q ? q.map(p => ({ x: p.x / s, y: p.y / s })) : null;
+  }
+
+  /* Rifinitura degli angoli su una versione più grande della foto:
+     per ogni lato cerca il punto di massimo contrasto lungo la normale, poi adatta una retta
+     ai punti trovati (scartando quelli anomali) e interseca le rette adiacenti. */
+  function refine(source, sw, sh, quad, refSide = 1600) {
+    try {
+      const s = Math.min(1, refSide / Math.max(sw, sh));
+      const w = Math.round(sw * s), h = Math.round(sh * s);
+      _dc.width = w; _dc.height = h;
+      const ctx = _dc.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(source, 0, 0, w, h);
+      const d = ctx.getImageData(0, 0, w, h).data;
+      const g = new Uint8Array(w * h);
+      for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = (d[j] * 77 + d[j + 1] * 150 + d[j + 2] * 29) >> 8;
+      _dc.width = _dc.height = 1;
+      const I = (x, y) => sampleGray(g, w, h, x, y);
+      const q = quad.map(p => ({ x: p.x * s, y: p.y * s }));
+      const cx = q.reduce((a, p) => a + p.x, 0) / 4, cy = q.reduce((a, p) => a + p.y, 0) / 4;
+      const r = Math.max(4, Math.min(w, h) * 0.012);
+      const fitted = [];
+      for (let i = 0; i < 4; i++) {
+        const P = q[i], Q = q[(i + 1) % 4];
+        const len = Math.hypot(Q.x - P.x, Q.y - P.y);
+        let nx = -(Q.y - P.y) / len, ny = (Q.x - P.x) / len;
+        if ((cx - (P.x + Q.x) / 2) * nx + (cy - (P.y + Q.y) / 2) * ny < 0) { nx = -nx; ny = -ny; }
+        const N = 48, found = [];
+        for (let k = 0; k < N; k++) {
+          const t = 0.08 + 0.84 * k / (N - 1);
+          const bx = P.x + (Q.x - P.x) * t, by = P.y + (Q.y - P.y) * t;
+          let best = 0, bo = 0;
+          for (let o = -r; o <= r; o += 0.5) {
+            let a = 0, b = 0, ok = true;
+            for (const lt of [-1.5, 0, 1.5]) { // media su 3 punti lungo il lato: meno rumore
+              const tx = (Q.x - P.x) / len * lt, ty = (Q.y - P.y) / len * lt;
+              const va = I(bx + nx * (o + 1.5) + tx, by + ny * (o + 1.5) + ty), vb = I(bx + nx * (o - 1.5) + tx, by + ny * (o - 1.5) + ty);
+              if (va < 0 || vb < 0) { ok = false; break; }
+              a += va; b += vb;
+            }
+            if (!ok) continue;
+            const c = (a - b) / 3;
+            if (Math.abs(c) > Math.abs(best)) { best = c; bo = o; }
+          }
+          if (Math.abs(best) > 8) found.push({ x: bx + nx * bo, y: by + ny * bo, c: best });
+        }
+        const sign = Math.sign(found.reduce((a, p) => a + p.c, 0));
+        let pts = found.filter(p => Math.sign(p.c) === sign);
+        if (pts.length < N * 0.35) { fitted.push(null); continue; }
+        let L = fitLine(pts);
+        for (let it = 0; it < 2; it++) { // scarta i punti più lontani e riadatta
+          const res = pts.map(p => Math.abs(L.nx * p.x + L.ny * p.y - L.rho)).sort((a, b) => a - b);
+          const lim = Math.max(1, res[Math.floor(res.length * 0.7)]);
+          pts = pts.filter(p => Math.abs(L.nx * p.x + L.ny * p.y - L.rho) <= lim);
+          L = fitLine(pts);
+        }
+        fitted.push(L);
+      }
+      // lato non rifinito: tiene la retta originale
+      const lineOf = i => fitted[i] || (() => { const P = q[i], Q = q[(i + 1) % 4]; return fitLine([P, Q]); })();
+      const out = [];
+      for (let i = 0; i < 4; i++) {
+        const p = intersect(lineOf((i + 3) % 4), lineOf(i));
+        if (!p || Math.hypot(p.x - q[i].x, p.y - q[i].y) > r * 1.5) return quad;
+        out.push(p);
+      }
+      if (!isConvex(out)) return quad;
+      return out.map(p => ({ x: p.x / s, y: p.y / s }));
+    } catch (e) { console.warn('refine', e); return quad; }
+  }
+
+  function fitLine(pts) { // retta ai minimi quadrati totali (PCA)
+    const n = pts.length;
+    const mx = pts.reduce((a, p) => a + p.x, 0) / n, my = pts.reduce((a, p) => a + p.y, 0) / n;
+    let sxx = 0, syy = 0, sxy = 0;
+    for (const p of pts) { const dx = p.x - mx, dy = p.y - my; sxx += dx * dx; syy += dy * dy; sxy += dx * dy; }
+    const th = 0.5 * Math.atan2(2 * sxy, sxx - syy); // direzione della retta
+    const nx = -Math.sin(th), ny = Math.cos(th);
+    return { nx, ny, rho: nx * mx + ny * my };
+  }
+
+  // rilevamento completo per una foto: ricerca veloce + rifinitura degli angoli
+  function detectPhoto(source, sw, sh) {
+    const q = detectFrom(source, sw, sh, 480);
+    return q ? refine(source, sw, sh, q) : null;
   }
 
   /* ---------- proporzioni reali del foglio ----------
@@ -311,5 +498,5 @@ const Vision = (() => {
     return oc;
   }
 
-  return { load, isReady: () => ready, detect, detectFrom, process, orderPts, rotPt, rotDims, fullQuad, quadArea, dist };
+  return { T, load, isReady: () => ready, detect, detectFrom, detectPhoto, refine, process, orderPts, rotPt, rotDims, fullQuad, quadArea, dist };
 })();

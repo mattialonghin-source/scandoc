@@ -269,7 +269,7 @@ const Editor = (() => {
   $('edRotL').onclick = () => rotate(-1);
   $('edRotR').onclick = () => rotate(1);
   $('edAutoCrop').onclick = () => {
-    const q = Vision.detectFrom(st.vs, st.vs.width, st.vs.height, 800);
+    const q = Vision.detectPhoto(st.vs, st.vs.width, st.vs.height);
     if (!q) { toast('Bordi non trovati: regola gli angoli a mano'); return; }
     st.quad = q.map(p => ({ x: p.x / st.vsScale, y: p.y / st.vsScale }));
     buildView(); draw();

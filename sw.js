@@ -1,4 +1,4 @@
-const CACHE = 'scandoc-v4';
+const CACHE = 'scandoc-v5';
 const ASSETS = [
   './', 'index.html', 'manifest.json', 'css/style.css',
   'js/pdf.js', 'js/vision.js', 'js/camera.js', 'js/editor.js', 'js/app.js',

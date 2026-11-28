@@ -204,7 +204,7 @@ function onDetect(q) {
     if (!det.armed && det.capQuad && maxMove(q, det.capQuad) > vw * 0.15) det.armed = true;
   } else {
     det.lost++;
-    if (det.lost > 3) { det.target = null; det.last = null; det.stableSince = 0; det.armed = true; }
+    if (det.lost > 5) { det.target = null; det.last = null; det.stableSince = 0; det.armed = true; }
   }
   if (settings.auto && det.target && det.armed) {
     det.progress = Math.min(1, (now - det.stableSince) / 1300);
@@ -262,16 +262,24 @@ $('camStage').addEventListener('click', async e => {
 });
 
 /* flash */
-const FLASH_UI = { off: ['⚡', 'Off'], auto: ['⚡', 'Auto'], flash: ['⚡', 'On'], torch: ['🔦', 'Torcia'] };
+const FLASH_UI = {
+  off: ['⚡', 'Off', 'Flash spento'],
+  auto: ['⚡', 'Auto', 'Flash automatico: si accende allo scatto se c\'è poca luce'],
+  on: ['⚡', 'On', 'Flash acceso allo scatto'],
+  torch: ['🔦', 'Torcia', 'Torcia sempre accesa'],
+};
 function updateFlashUI() {
   const m = Camera.flashMode();
   $('flashIco').textContent = FLASH_UI[m][0]; $('flashLbl').textContent = FLASH_UI[m][1];
   $('btnFlash').classList.toggle('on', m !== 'off');
 }
 $('btnFlash').onclick = async () => {
-  if (Camera.flashModes().length < 2) { toast('Flash non supportato da questo dispositivo/browser. Prova "Sistema".'); return; }
+  if (Camera.flashModes().length < 2) {
+    toast('Chrome non riesce a comandare il flash su questo telefono. In Opzioni puoi ripetere la ricerca dell\'obiettivo, oppure usa "Sistema".', 6000);
+    return;
+  }
   await Camera.cycleFlash(); updateFlashUI();
-  toast('Flash: ' + FLASH_UI[Camera.flashMode()][1], 1200);
+  toast(FLASH_UI[Camera.flashMode()][2], 1800);
 };
 /* auto scatto */
 function updateAutoUI() { $('btnAuto').classList.toggle('on-green', settings.auto); $('autoLbl').textContent = settings.auto ? 'Auto on' : 'Auto off'; }
@@ -335,7 +343,7 @@ async function addImage(blob, review) {
     rotation: 0, filter: settings.filter, bright: 0, contrast: 0,
     outBlob: null, thumbUrl: '', processing: false,
   };
-  page.quad = Vision.detectFrom(bmp, bmp.width, bmp.height, 900) || Vision.fullQuad(bmp.width, bmp.height);
+  page.quad = Vision.detectPhoto(bmp, bmp.width, bmp.height) || Vision.fullQuad(bmp.width, bmp.height);
   bmp.close && bmp.close();
 
   if (review) {
@@ -527,6 +535,14 @@ $('pdfDownload').onclick = async () => { try { const f = await makePdf(); await 
 /* ======================================================================
    OPZIONI
    ====================================================================== */
+$('btnResetLens').onclick = async () => {
+  Camera.resetLens();
+  await closeTop();
+  stopCamera();
+  toast('Ricerca dell\'obiettivo con flash…', 2500);
+  await startCamera();
+  toast(Camera.flashModes().length > 1 ? 'Flash trovato ✓' : 'Nessun obiettivo con flash comandabile da Chrome', 3500);
+};
 $('btnSettings').onclick = () => { $('camInfo').textContent = Camera.isActive() ? Camera.info() : ''; push('sheet:sheetSettings'); };
 bindSeg('setAfter', () => settings.after, v => { settings.after = v; saveSettings(); });
 bindSeg('setFilter', () => settings.filter, v => { settings.filter = v; saveSettings(); });
