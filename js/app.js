@@ -90,7 +90,7 @@ async function startCamera() {
   $('camError').classList.add('hidden');
   $('camHint').textContent = 'Avvio fotocamera…';
   try {
-    await Camera.start(video);
+    await Camera.start(video, step => { if (camOn) $('camHint').textContent = `Avvio fotocamera… (${step})`; });
     if (!camOn) { Camera.stop(); return; }
     updateFlashUI();
     const z = Camera.zoomInfo();

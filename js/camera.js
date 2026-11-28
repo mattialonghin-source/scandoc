@@ -7,47 +7,80 @@ const Camera = (() => {
   let video = null;
   let starting = null;
 
-  async function start(videoEl) {
+  // Promise con tempo massimo: alcune API della fotocamera su certi Android non rispondono mai
+  const TIMEOUT = Symbol('timeout');
+  function within(p, ms) {
+    let t;
+    return Promise.race([Promise.resolve(p), new Promise(r => { t = setTimeout(() => r(TIMEOUT), ms); })]).finally(() => clearTimeout(t));
+  }
+  let onStep = () => {};
+
+  async function permissionState() {
+    try { return (await within(navigator.permissions.query({ name: 'camera' }), 1500)).state; } catch (e) { return 'unknown'; }
+  }
+
+  async function start(videoEl, stepCb) {
     video = videoEl;
+    if (stepCb) onStep = stepCb;
     if (stream) return;
     if (starting) return starting;
     starting = (async () => {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('Il browser non supporta la fotocamera (serve HTTPS).');
       const tries = [
-        { facingMode: { ideal: 'environment' }, width: { ideal: 4096 }, height: { ideal: 3072 }, aspectRatio: { ideal: 4 / 3 } },
-        { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } },
+        { facingMode: { ideal: 'environment' }, width: { ideal: 4096 }, height: { ideal: 3072 } },
+        { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
         { facingMode: 'environment' },
         true,
       ];
       let err;
-      for (const v of tries) {
-        try { stream = await navigator.mediaDevices.getUserMedia({ video: v, audio: false }); break; }
-        catch (e) { err = e; if (e.name === 'NotAllowedError' || e.name === 'SecurityError') break; }
+      for (let i = 0; i < tries.length; i++) {
+        onStep(`accesso fotocamera ${i + 1}/${tries.length}`);
+        // mentre il browser chiede il permesso non mettiamo limiti di tempo
+        const perm = await permissionState();
+        const pending = navigator.mediaDevices.getUserMedia({ video: tries[i], audio: false });
+        try {
+          const res = perm === 'granted' ? await within(pending, 8000) : await pending;
+          if (res === TIMEOUT) {
+            pending.then(s => s.getTracks().forEach(t => t.stop())).catch(() => {});
+            err = new Error('La fotocamera non risponde');
+            continue;
+          }
+          stream = res; break;
+        } catch (e) { err = e; if (e.name === 'NotAllowedError' || e.name === 'SecurityError') break; }
       }
       if (!stream) throw err || new Error('Fotocamera non disponibile');
       track = stream.getVideoTracks()[0];
       video.srcObject = stream;
-      await video.play().catch(() => {});
-      await new Promise(r => { if (video.videoWidth) r(); else video.onloadedmetadata = () => r(); });
+      onStep('avvio anteprima');
+      await within(video.play().catch(() => {}), 3000);
+      await within(new Promise(r => {
+        if (video.videoWidth) return r();
+        video.addEventListener('loadedmetadata', r, { once: true });
+        video.addEventListener('resize', r, { once: true });
+      }), 5000);
 
-      caps = track.getCapabilities ? track.getCapabilities() : {};
+      onStep('lettura funzioni');
+      try { caps = track.getCapabilities ? track.getCapabilities() : {}; } catch (e) { caps = {}; }
       imageCapture = null; photoCaps = null;
       if ('ImageCapture' in window) {
         try {
           imageCapture = new ImageCapture(track);
-          photoCaps = await imageCapture.getPhotoCapabilities();
+          const pc = await within(imageCapture.getPhotoCapabilities(), 2500);
+          // se non risponde, lo scatto "foto" su questo telefono si bloccherebbe: usiamo il frame video
+          if (pc === TIMEOUT) { photoCaps = null; imageCapture = null; } else photoCaps = pc;
         } catch (e) { photoCaps = null; }
       }
+      onStep('quasi pronto');
       flashModes = ['off'];
       const fl = (photoCaps && photoCaps.fillLightMode) || [];
       if (fl.includes('auto')) flashModes.push('auto');
       if (fl.includes('flash')) flashModes.push('flash');
       if (caps.torch) flashModes.push('torch');
       if (!flashModes.includes(flash)) flash = 'off';
-      if (flash === 'torch') await setTorch(true);
-      // messa a fuoco continua se possibile
+      if (flash === 'torch') await within(setTorch(true), 2000);
+      // messa a fuoco continua se possibile (senza attendere)
       try {
-        if (caps.focusMode && caps.focusMode.includes('continuous')) await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+        if (caps.focusMode && caps.focusMode.includes('continuous')) within(track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {}), 2000);
       } catch (e) {}
     })();
     try { await starting; } finally { starting = null; }
@@ -61,7 +94,7 @@ const Camera = (() => {
 
   async function setTorch(on) {
     if (!track || !caps.torch) return;
-    try { await track.applyConstraints({ advanced: [{ torch: on }] }); } catch (e) {}
+    try { await within(track.applyConstraints({ advanced: [{ torch: on }] }), 2000); } catch (e) {}
   }
 
   async function cycleFlash() {
@@ -107,10 +140,11 @@ const Camera = (() => {
       if (flash === 'auto' || flash === 'flash') settings.fillLightMode = flash;
       else if (photoCaps && photoCaps.fillLightMode && photoCaps.fillLightMode.includes('off')) settings.fillLightMode = 'off';
       let blob = null;
-      try { blob = await imageCapture.takePhoto(settings); }
+      try { blob = await within(imageCapture.takePhoto(settings), 7000); }
       catch (e) {
-        try { blob = await imageCapture.takePhoto(); } catch (e2) { blob = null; }
+        try { blob = await within(imageCapture.takePhoto(), 7000); } catch (e2) { blob = null; }
       }
+      if (blob === TIMEOUT) { blob = null; imageCapture = null; }
       // alcuni dispositivi spengono la torcia dopo lo scatto
       if (flash === 'torch') setTorch(true);
       if (blob && blob.size > 0) return blob;
