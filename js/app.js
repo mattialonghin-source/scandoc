@@ -84,10 +84,43 @@ const video = $('video'), overlay = $('overlay'), octx = overlay.getContext('2d'
 let camOn = false, detTimer = 0, rafId = 0, capturing = false, wakeLock = null;
 const det = { target: null, disp: null, last: null, stableSince: 0, lost: 0, armed: true, capQuad: null, progress: 0 };
 
+/* browser interno di altre app (WhatsApp, Facebook, Instagram…): spesso la fotocamera non risponde mai */
+const UA = navigator.userAgent;
+const IN_APP = /; wv\)|FBAN|FBAV|Instagram|WhatsApp|Line\/|MicroMessenger|GSA\//.test(UA);
+const CHROME_INTENT = `intent://${location.host}${location.pathname}#Intent;scheme=https;package=com.android.chrome;end`;
+
+async function diagText() {
+  const parts = [];
+  const m = UA.match(/(Chrome|SamsungBrowser|Firefox|EdgA|OPR)\/([\d]+)/);
+  parts.push('Browser: ' + (m ? m[1] + ' ' + m[2] : 'sconosciuto') + (IN_APP ? ' (interno di un\'app)' : ''));
+  parts.push('App installata: ' + (matchMedia('(display-mode: standalone)').matches ? 'sì' : 'no'));
+  try { parts.push('Permesso: ' + (await Promise.race([navigator.permissions.query({ name: 'camera' }), new Promise((_, r) => setTimeout(r, 1500))])).state); } catch (e) { parts.push('Permesso: ?'); }
+  try {
+    const d = await Promise.race([navigator.mediaDevices.enumerateDevices(), new Promise((_, r) => setTimeout(r, 1500))]);
+    parts.push('Fotocamere: ' + d.filter(x => x.kind === 'videoinput').length);
+  } catch (e) { parts.push('Fotocamere: ?'); }
+  const am = UA.match(/Android [\d.]+; ([^;)]+)/);
+  if (am) parts.push('Dispositivo: ' + am[1]);
+  return parts.join(' · ');
+}
+
+function showInAppWarning() {
+  $('camErrorMsg').innerHTML = 'Stai usando il <b>browser interno di un\'altra app</b> (es. WhatsApp o Facebook): qui la fotocamera spesso non funziona.<br><br>Apri ScanDoc direttamente in <b>Chrome</b>.';
+  if (!$('btnOpenChrome')) {
+    const a = document.createElement('a');
+    a.id = 'btnOpenChrome'; a.className = 'btn primary'; a.href = CHROME_INTENT; a.textContent = 'Apri in Chrome';
+    a.style.textDecoration = 'none';
+    $('camErrorMsg').after(a);
+  }
+  $('camError').classList.remove('hidden');
+  $('camHint').textContent = '';
+}
+
 async function startCamera() {
   if (camOn) return;
   camOn = true;
   $('camError').classList.add('hidden');
+  if (IN_APP && !startCamera.warned) { startCamera.warned = true; camOn = false; showInAppWarning(); return; }
   $('camHint').textContent = 'Avvio fotocamera…';
   try {
     let tipTimer = 0;
@@ -119,8 +152,10 @@ async function startCamera() {
       e.name === 'PermissionTimeout' ? 'Chrome non ha mostrato la richiesta di permesso, oppure non è stata confermata.' + HOWTO :
       e.name === 'NotReadableError' ? 'La fotocamera è usata da un\'altra app. Chiudila e tocca Riprova.' :
       'La fotocamera non risponde (' + (e.message || e.name) + '). Tocca Riprova oppure usa la fotocamera di sistema: il ritaglio e il PDF funzionano lo stesso.';
+    if (IN_APP) showInAppWarning();
     $('camError').classList.remove('hidden');
     $('camHint').textContent = '';
+    $('camDiag').textContent = 'Dettagli: ' + (e.name || '') + ' · ' + await diagText();
   }
 }
 function stopCamera() {
