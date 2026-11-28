@@ -26,23 +26,28 @@ const Camera = (() => {
     if (starting) return starting;
     starting = (async () => {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('Il browser non supporta la fotocamera (serve HTTPS).');
+      // risoluzioni "standard" prima: alcune richieste molto alte bloccano certi Android.
+      // La foto a piena risoluzione arriva comunque da takePhoto, indipendente dall'anteprima.
       const tries = [
-        { facingMode: { ideal: 'environment' }, width: { ideal: 4096 }, height: { ideal: 3072 } },
         { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
         { facingMode: 'environment' },
         true,
       ];
+      const PERM_TXT = { granted: 'consentito', prompt: 'da confermare', denied: 'negato', unknown: '?' };
       let err;
       for (let i = 0; i < tries.length; i++) {
-        onStep(`accesso fotocamera ${i + 1}/${tries.length}`);
-        // mentre il browser chiede il permesso non mettiamo limiti di tempo
         const perm = await permissionState();
+        onStep(`accesso fotocamera ${i + 1}/${tries.length} · permesso: ${PERM_TXT[perm] || perm}`, perm);
+        if (perm === 'denied') { const e = new Error('Permesso negato'); e.name = 'NotAllowedError'; throw e; }
         const pending = navigator.mediaDevices.getUserMedia({ video: tries[i], audio: false });
         try {
-          const res = perm === 'granted' ? await within(pending, 8000) : await pending;
+          // con permesso già dato 8 s bastano; altrimenti lasciamo tempo per rispondere alla richiesta
+          const res = await within(pending, perm === 'granted' ? 8000 : 25000);
           if (res === TIMEOUT) {
             pending.then(s => s.getTracks().forEach(t => t.stop())).catch(() => {});
-            err = new Error('La fotocamera non risponde');
+            err = new Error(perm === 'granted' ? 'La fotocamera non risponde' : 'Nessuna risposta alla richiesta di permesso');
+            err.name = perm === 'granted' ? 'Timeout' : 'PermissionTimeout';
+            if (perm !== 'granted') break;
             continue;
           }
           stream = res; break;

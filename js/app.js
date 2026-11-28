@@ -90,7 +90,15 @@ async function startCamera() {
   $('camError').classList.add('hidden');
   $('camHint').textContent = 'Avvio fotocamera…';
   try {
-    await Camera.start(video, step => { if (camOn) $('camHint').textContent = `Avvio fotocamera… (${step})`; });
+    let tipTimer = 0;
+    await Camera.start(video, (step, perm) => {
+      if (!camOn) return;
+      $('camHint').textContent = `Avvio fotocamera… (${step})`;
+      clearTimeout(tipTimer);
+      if (perm && perm !== 'granted') tipTimer = setTimeout(() => {
+        if (camOn && !Camera.isActive()) toast('Non vedi la richiesta di permesso? Tocca l\'icona a sinistra dell\'indirizzo → Autorizzazioni → Fotocamera → Consenti, poi ricarica.', 9000);
+      }, 4000);
+    }).finally(() => clearTimeout(tipTimer));
     if (!camOn) { Camera.stop(); return; }
     updateFlashUI();
     const z = Camera.zoomInfo();
@@ -105,9 +113,12 @@ async function startCamera() {
   } catch (e) {
     camOn = false;
     console.error(e);
-    $('camErrorMsg').textContent = e.name === 'NotAllowedError'
-      ? 'Permesso fotocamera negato. Consentilo dalle impostazioni del sito, oppure usa la fotocamera di sistema.'
-      : 'Fotocamera non disponibile: ' + (e.message || e.name);
+    const HOWTO = ' In Chrome: tocca l\'icona a sinistra dell\'indirizzo → Autorizzazioni → Fotocamera → Consenti. Controlla anche Impostazioni Android → App → Chrome → Autorizzazioni → Fotocamera.';
+    $('camErrorMsg').textContent =
+      e.name === 'NotAllowedError' ? 'Il permesso per la fotocamera è negato.' + HOWTO :
+      e.name === 'PermissionTimeout' ? 'Chrome non ha mostrato la richiesta di permesso, oppure non è stata confermata.' + HOWTO :
+      e.name === 'NotReadableError' ? 'La fotocamera è usata da un\'altra app. Chiudila e tocca Riprova.' :
+      'La fotocamera non risponde (' + (e.message || e.name) + '). Tocca Riprova oppure usa la fotocamera di sistema: il ritaglio e il PDF funzionano lo stesso.';
     $('camError').classList.remove('hidden');
     $('camHint').textContent = '';
   }
