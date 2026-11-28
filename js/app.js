@@ -570,3 +570,5 @@ updateAutoUI(); updateGridUI(); updateCounter();
 showScreen('camera');
 Vision.load().catch(e => { console.error(e); toast('Motore di rilevamento non caricato: il ritaglio sarà manuale'); });
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+// chiede a Chrome di non cancellare mai la copia offline dell'app (concesso di solito alle app installate)
+if (navigator.storage && navigator.storage.persist) navigator.storage.persisted().then(p => p || navigator.storage.persist()).catch(() => {});
