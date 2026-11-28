@@ -1,8 +1,8 @@
-const CACHE = 'scandoc-v5';
+const CACHE = 'scandoc-v6';
 const ASSETS = [
   './', 'index.html', 'manifest.json', 'css/style.css',
-  'js/pdf.js', 'js/vision.js', 'js/camera.js', 'js/editor.js', 'js/app.js',
-  'lib/opencv.js', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable.png'
+  'js/icons.js', 'js/pdf.js', 'js/vision.js', 'js/camera.js', 'js/editor.js', 'js/app.js',
+  'lib/opencv.js', 'fonts/Barlow-400.woff2', 'fonts/Barlow-500.woff2', 'fonts/Barlow-700.woff2', 'fonts/BarlowCondensed-600.woff2', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable.png'
 ];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));

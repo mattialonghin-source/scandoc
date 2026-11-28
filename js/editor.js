@@ -33,7 +33,8 @@ const Editor = (() => {
     };
     $('adjBright').value = st.bright;
     $('adjContrast').value = st.contrast;
-    $('edCancel').textContent = isNew ? '✕ Scarta' : '✕ Annulla';
+    $('edCancel').title = isNew ? 'Scarta' : 'Annulla';
+    $('edSub').dataset.page = isNew ? 'Nuova pagina' : 'Modifica pagina';
     setMode('crop');
     return new Promise(r => { resolver = r; });
   }
@@ -50,7 +51,9 @@ const Editor = (() => {
     st.mode = mode;
     const crop = mode === 'crop';
     $('edTitle').textContent = crop ? 'Ritaglio' : 'Anteprima';
-    $('edNext').textContent = crop ? 'Avanti ›' : 'Salva ✓';
+    $('edNextLbl').textContent = crop ? 'Avanti' : 'Salva';
+    $('edNextIco').innerHTML = ico(crop ? 'chevR' : 'check', 18);
+    $('edSub').textContent = (crop ? 'Trascina angoli e lati' : 'Filtro e rotazione') + ' · ' + ($('edSub').dataset.page || '');
     document.querySelectorAll('#edToolbar .crop-only').forEach(b => b.classList.toggle('hidden', !crop));
     document.querySelectorAll('#edToolbar .prev-only').forEach(b => b.classList.toggle('hidden', crop));
     $('filters').classList.toggle('hidden', crop);
@@ -128,12 +131,12 @@ const Editor = (() => {
     ctx.rect(0, 0, W, H);
     ctx.moveTo(q[0].x, q[0].y); for (let i = 3; i >= 0; i--) ctx.lineTo(q[i].x, q[i].y);
     ctx.closePath();
-    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillStyle = 'rgba(14,22,31,0.62)';
     ctx.fill('evenodd');
     ctx.restore();
 
     ctx.lineWidth = 2;
-    ctx.strokeStyle = '#22c38e';
+    ctx.strokeStyle = '#b5d9fd';
     ctx.beginPath();
     q.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
     ctx.closePath(); ctx.stroke();
@@ -144,15 +147,17 @@ const Editor = (() => {
       const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       const ang = Math.atan2(b.y - a.y, b.x - a.x);
       ctx.save(); ctx.translate(m.x, m.y); ctx.rotate(ang);
-      ctx.fillStyle = '#fff'; ctx.strokeStyle = '#22c38e'; ctx.lineWidth = 2;
-      roundRect(ctx, -14, -5, 28, 10, 5); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#eef6ff'; ctx.strokeStyle = '#416180'; ctx.lineWidth = 1.5;
+      ctx.fillRect(-14, -4, 28, 8); ctx.strokeRect(-14, -4, 28, 8);
       ctx.restore();
     }
-    // maniglie angoli
+    // maniglie angoli: quadrato con crocino "+" (stile blueprint)
     q.forEach((p, i) => {
-      ctx.beginPath(); ctx.arc(p.x, p.y, drag && drag.type === 'c' && drag.i === i ? 16 : 12, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(34,195,142,0.35)'; ctx.fill();
-      ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.stroke();
+      const r = drag && drag.type === 'c' && drag.i === i ? 15 : 11;
+      ctx.fillStyle = 'rgba(29,45,61,0.55)'; ctx.fillRect(p.x - r, p.y - r, 2 * r, 2 * r);
+      ctx.lineWidth = 1.5; ctx.strokeStyle = '#eef6ff'; ctx.strokeRect(p.x - r, p.y - r, 2 * r, 2 * r);
+      ctx.strokeStyle = '#b5d9fd'; ctx.beginPath();
+      ctx.moveTo(p.x - r + 4, p.y); ctx.lineTo(p.x + r - 4, p.y); ctx.moveTo(p.x, p.y - r + 4); ctx.lineTo(p.x, p.y + r - 4); ctx.stroke();
     });
   }
 
@@ -173,10 +178,10 @@ const Editor = (() => {
     lctx.setTransform(k, 0, 0, k, L / 2 - pt.x * k, L / 2 - pt.y * k);
     lctx.imageSmoothingQuality = 'high';
     lctx.drawImage(v, 0, 0);
-    lctx.lineWidth = 2 / k; lctx.strokeStyle = '#22c38e';
+    lctx.lineWidth = 2 / k; lctx.strokeStyle = '#b5d9fd';
     lctx.beginPath(); st.vq.forEach((p, i) => i ? lctx.lineTo(p.x, p.y) : lctx.moveTo(p.x, p.y)); lctx.closePath(); lctx.stroke();
     lctx.setTransform(1, 0, 0, 1, 0, 0);
-    lctx.strokeStyle = '#fff'; lctx.lineWidth = 2;
+    lctx.strokeStyle = '#eef6ff'; lctx.lineWidth = 2;
     lctx.beginPath(); lctx.moveTo(L / 2 - 16, L / 2); lctx.lineTo(L / 2 + 16, L / 2); lctx.moveTo(L / 2, L / 2 - 16); lctx.lineTo(L / 2, L / 2 + 16); lctx.stroke();
     const scr = toScr(pt);
     loupe.classList.toggle('right', scr.x < stage.clientWidth / 2 && scr.y < 160);

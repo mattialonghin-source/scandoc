@@ -108,7 +108,9 @@ function showInAppWarning() {
   $('camErrorMsg').innerHTML = 'Stai usando il <b>browser interno di un\'altra app</b> (es. WhatsApp o Facebook): qui la fotocamera spesso non funziona.<br><br>Apri ScanDoc direttamente in <b>Chrome</b>.';
   if (!$('btnOpenChrome')) {
     const a = document.createElement('a');
-    a.id = 'btnOpenChrome'; a.className = 'btn primary'; a.href = CHROME_INTENT; a.textContent = 'Apri in Chrome';
+    a.id = 'btnOpenChrome'; a.className = 'btn btn-primary btn-block blueprint'; a.href = CHROME_INTENT;
+    a.innerHTML = '<i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>Apri in Chrome';
+    $('btnRetryCam').className = 'btn btn-secondary btn-block'; // un solo pulsante principale per schermata
     a.style.textDecoration = 'none';
     $('camErrorMsg').after(a);
   }
@@ -215,7 +217,7 @@ function onDetect(q) {
     hint.textContent = det.target ? (settings.auto && !det.armed ? 'Scattato — cambia pagina' : 'Documento rilevato') : 'Inquadra il documento';
   }
   hint.classList.toggle('ok', !!det.target);
-  $('autoRing').style.strokeDashoffset = String(289 * (1 - det.progress));
+  $('autoRing').style.strokeDashoffset = String(100 * (1 - det.progress));
 }
 
 function drawLoop() {
@@ -228,7 +230,7 @@ function drawLoop() {
   if (video.videoWidth) {
     const r = videoRect();
     if (settings.grid) {
-      octx.strokeStyle = 'rgba(255,255,255,0.35)'; octx.lineWidth = 1;
+      octx.strokeStyle = 'rgba(181,217,253,0.35)'; octx.lineWidth = 1;
       octx.beginPath();
       for (let k = 1; k < 3; k++) {
         octx.moveTo(r.x + r.w * k / 3, r.y); octx.lineTo(r.x + r.w * k / 3, r.y + r.h);
@@ -241,9 +243,11 @@ function drawLoop() {
       det.disp = det.disp.map((p, i) => ({ x: p.x + (det.target[i].x - p.x) * 0.35, y: p.y + (det.target[i].y - p.y) * 0.35 }));
       const q = det.disp.map(p => ({ x: r.x + p.x * r.s, y: r.y + p.y * r.s }));
       octx.beginPath(); q.forEach((p, i) => i ? octx.lineTo(p.x, p.y) : octx.moveTo(p.x, p.y)); octx.closePath();
-      octx.fillStyle = 'rgba(34,195,142,0.18)'; octx.fill();
-      octx.lineWidth = 3; octx.strokeStyle = '#22c38e'; octx.stroke();
-      q.forEach(p => { octx.beginPath(); octx.arc(p.x, p.y, 6, 0, 7); octx.fillStyle = '#fff'; octx.fill(); });
+      octx.fillStyle = 'rgba(89,128,166,0.22)'; octx.fill();
+      octx.lineWidth = 2; octx.strokeStyle = '#b5d9fd'; octx.stroke();
+      // crocini "+" agli angoli, come nel design system
+      octx.lineWidth = 2; octx.strokeStyle = '#eef6ff';
+      q.forEach(p => { octx.beginPath(); octx.moveTo(p.x - 9, p.y); octx.lineTo(p.x + 9, p.y); octx.moveTo(p.x, p.y - 9); octx.lineTo(p.x, p.y + 9); octx.stroke(); });
     } else det.disp = null;
   }
   rafId = requestAnimationFrame(drawLoop);
@@ -263,14 +267,14 @@ $('camStage').addEventListener('click', async e => {
 
 /* flash */
 const FLASH_UI = {
-  off: ['⚡', 'Off', 'Flash spento'],
-  auto: ['⚡', 'Auto', 'Flash automatico: si accende allo scatto se c\'è poca luce'],
-  on: ['⚡', 'On', 'Flash acceso allo scatto'],
-  torch: ['🔦', 'Torcia', 'Torcia sempre accesa'],
+  off: ['zapOff', 'Off', 'Flash spento'],
+  auto: ['zap', 'Auto', 'Flash automatico: si accende allo scatto se c\'è poca luce'],
+  on: ['zap', 'On', 'Flash acceso allo scatto'],
+  torch: ['torch', 'Torcia', 'Torcia sempre accesa'],
 };
 function updateFlashUI() {
   const m = Camera.flashMode();
-  $('flashIco').textContent = FLASH_UI[m][0]; $('flashLbl').textContent = FLASH_UI[m][1];
+  $('flashIco').innerHTML = ico(FLASH_UI[m][0]); $('flashLbl').textContent = FLASH_UI[m][1];
   $('btnFlash').classList.toggle('on', m !== 'off');
 }
 $('btnFlash').onclick = async () => {
@@ -282,10 +286,10 @@ $('btnFlash').onclick = async () => {
   toast(FLASH_UI[Camera.flashMode()][2], 1800);
 };
 /* auto scatto */
-function updateAutoUI() { $('btnAuto').classList.toggle('on-green', settings.auto); $('autoLbl').textContent = settings.auto ? 'Auto on' : 'Auto off'; }
+function updateAutoUI() { $('btnAuto').classList.toggle('on', settings.auto); $('autoLbl').textContent = settings.auto ? 'Auto on' : 'Auto'; }
 $('btnAuto').onclick = () => { settings.auto = !settings.auto; saveSettings(); updateAutoUI(); det.armed = true; toast(settings.auto ? 'Scatto automatico attivo: tieni fermo il documento' : 'Scatto automatico disattivato', 1800); };
 /* griglia */
-function updateGridUI() { $('btnGrid').classList.toggle('on-green', settings.grid); }
+function updateGridUI() { $('btnGrid').classList.toggle('on', settings.grid); }
 $('btnGrid').onclick = () => { settings.grid = !settings.grid; saveSettings(); updateGridUI(); };
 /* zoom */
 $('zoom').oninput = e => { const z = +e.target.value; $('zoomVal').textContent = z.toFixed(1) + '×'; Camera.setZoom(z); };
@@ -414,8 +418,8 @@ function renderPages() {
   g.innerHTML = '';
   pages.forEach((p, i) => {
     const t = document.createElement('div');
-    t.className = 'page-tile' + (p.processing ? ' processing' : '');
-    t.innerHTML = `<img alt=""><span class="num">${i + 1}</span>`;
+    t.className = 'page-tile blueprint' + (p.processing ? ' processing' : '');
+    t.innerHTML = `<i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i><img alt=""><span class="num">Pagina ${i + 1}</span><span class="meta">${p.outW ? p.outW + '×' + p.outH + ' px' : ''}</span>`;
     if (p.thumbUrl) t.querySelector('img').src = p.thumbUrl;
     t.onclick = () => { selIdx = i; $('spTitle').textContent = `Pagina ${i + 1}`; push('sheet:sheetPage'); };
     g.appendChild(t);
@@ -553,7 +557,7 @@ window.addEventListener('beforeinstallprompt', e => {
   e.preventDefault(); installEvt = e;
   if (!$('btnInstall')) {
     const b = document.createElement('button');
-    b.id = 'btnInstall'; b.className = 'btn primary'; b.textContent = '⬇ Installa ScanDoc sul telefono';
+    b.id = 'btnInstall'; b.className = 'btn btn-primary btn-block blueprint'; b.innerHTML = '<i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>' + ico('download', 18) + 'Installa ScanDoc sul telefono';
     b.onclick = async () => { installEvt.prompt(); await installEvt.userChoice; b.remove(); };
     $('sheetSettings').insertBefore(b, $('sheetSettings').querySelector('[data-close]'));
   }
