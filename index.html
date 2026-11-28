@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0f1720">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>ScanDoc</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<!-- ============ CAMERA ============ -->
+<section id="scr-camera" class="screen active">
+  <div class="cam-stage" id="camStage">
+    <video id="video" playsinline muted autoplay></video>
+    <canvas id="overlay"></canvas>
+    <div id="focusRing" class="focus-ring"></div>
+    <div id="shotFlash" class="shot-flash"></div>
+
+    <div id="camError" class="cam-error hidden">
+      <div class="cam-error-box">
+        <div class="big-ico">📷</div>
+        <p id="camErrorMsg">Fotocamera non disponibile.</p>
+        <button class="btn primary" id="btnRetryCam">Riprova</button>
+        <button class="btn" data-act="native">Usa la fotocamera di sistema</button>
+        <button class="btn" data-act="import">Importa dalla galleria</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="cam-top">
+    <button class="icon-btn" id="btnFlash" title="Flash"><span id="flashIco">⚡</span><small id="flashLbl">Off</small></button>
+    <button class="icon-btn" id="btnAuto" title="Scatto automatico"><span>Ⓐ</span><small id="autoLbl">Auto off</small></button>
+    <button class="icon-btn" id="btnGrid" title="Griglia"><span>#</span><small>Griglia</small></button>
+    <button class="icon-btn" id="btnSettings" title="Impostazioni"><span>⚙</span><small>Opzioni</small></button>
+  </div>
+
+  <div class="cam-hint" id="camHint">Avvio fotocamera…</div>
+
+  <div class="zoom-wrap hidden" id="zoomWrap">
+    <span>1×</span><input type="range" id="zoom" min="1" max="5" step="0.1" value="1"><span id="zoomVal">1.0×</span>
+  </div>
+
+  <div class="cam-bottom">
+    <div class="side">
+      <button class="round-btn" data-act="import" title="Importa dalla galleria">🖼</button>
+      <small>Galleria</small>
+    </div>
+    <div class="side">
+      <button class="round-btn" data-act="native" title="Fotocamera di sistema">📱</button>
+      <small>Sistema</small>
+    </div>
+    <button id="btnShutter" class="shutter" title="Scatta">
+      <svg viewBox="0 0 100 100"><circle id="autoRing" cx="50" cy="50" r="46" /></svg>
+    </button>
+    <div class="side wide">
+      <button class="pages-btn" id="btnPages" title="Pagine">
+        <img id="lastThumb" alt="">
+        <span class="badge" id="pageCount">0</span>
+      </button>
+      <small>Pagine</small>
+    </div>
+  </div>
+</section>
+
+<!-- ============ EDITOR ============ -->
+<section id="scr-editor" class="screen">
+  <header class="bar">
+    <button class="txt-btn" id="edCancel">✕ Annulla</button>
+    <h2 id="edTitle">Ritaglio</h2>
+    <button class="txt-btn accent" id="edNext">Avanti ›</button>
+  </header>
+  <div class="ed-stage" id="edStage">
+    <canvas id="edCanvas"></canvas>
+    <canvas id="loupe" class="loupe hidden" width="240" height="240"></canvas>
+    <div class="busy hidden" id="edBusy"><div class="spinner"></div><span>Elaborazione…</span></div>
+  </div>
+  <div class="filters hidden" id="filters">
+    <button data-f="original">Originale</button>
+    <button data-f="magic">Migliorato</button>
+    <button data-f="gray">Grigi</button>
+    <button data-f="bw">Bianco/Nero</button>
+  </div>
+  <div class="adjust hidden" id="adjust">
+    <label>☀ <input type="range" id="adjBright" min="-60" max="60" value="0"></label>
+    <label>◐ <input type="range" id="adjContrast" min="-50" max="80" value="0"></label>
+  </div>
+  <footer class="toolbar" id="edToolbar">
+    <button class="tool" id="edRotL"><span>↺</span><small>Ruota</small></button>
+    <button class="tool" id="edRotR"><span>↻</span><small>Ruota</small></button>
+    <button class="tool crop-only" id="edAutoCrop"><span>◫</span><small>Auto</small></button>
+    <button class="tool crop-only" id="edFull"><span>⛶</span><small>Intera</small></button>
+    <button class="tool prev-only hidden" id="edBack"><span>✂</span><small>Ritaglio</small></button>
+    <button class="tool prev-only hidden" id="edAdj"><span>☀</span><small>Regola</small></button>
+  </footer>
+</section>
+
+<!-- ============ PAGES ============ -->
+<section id="scr-pages" class="screen">
+  <header class="bar">
+    <button class="txt-btn" id="pgBack">‹ Fotocamera</button>
+    <h2>Pagine (<span id="pgCount">0</span>)</h2>
+    <button class="txt-btn danger" id="pgClear">Svuota</button>
+  </header>
+  <div class="pages-grid" id="pagesGrid"></div>
+  <div class="pages-empty hidden" id="pagesEmpty">Nessuna pagina.<br>Torna alla fotocamera per scansionare.</div>
+  <footer class="pages-foot">
+    <button class="btn" id="pgAdd">＋ Aggiungi</button>
+    <button class="btn primary" id="pgPdf">Crea PDF</button>
+  </footer>
+</section>
+
+<!-- ============ SHEETS ============ -->
+<div class="sheet-bg hidden" id="sheetBg"></div>
+
+<div class="sheet hidden" id="sheetPage">
+  <h3 id="spTitle">Pagina</h3>
+  <button class="sheet-item" data-pa="edit">✂ Modifica ritaglio / filtro</button>
+  <button class="sheet-item" data-pa="rotate">↻ Ruota di 90°</button>
+  <button class="sheet-item" data-pa="left">‹ Sposta prima</button>
+  <button class="sheet-item" data-pa="right">› Sposta dopo</button>
+  <button class="sheet-item" data-pa="share">⤴ Condividi come immagine</button>
+  <button class="sheet-item danger" data-pa="delete">🗑 Elimina pagina</button>
+  <button class="sheet-item muted" data-close>Chiudi</button>
+</div>
+
+<div class="sheet hidden" id="sheetPdf">
+  <h3>Crea PDF</h3>
+  <label class="field">Nome file
+    <input type="text" id="pdfName">
+  </label>
+  <div class="field">Formato pagina
+    <div class="seg" id="pdfSize">
+      <button data-v="a4" class="on">A4</button>
+      <button data-v="fit">Come immagine</button>
+      <button data-v="letter">Letter</button>
+    </div>
+  </div>
+  <div class="field">Qualità
+    <div class="seg" id="pdfQuality">
+      <button data-v="max" class="on">Massima</button>
+      <button data-v="high">Alta</button>
+      <button data-v="small">Compatta</button>
+    </div>
+    <small class="note" id="pdfNote"></small>
+  </div>
+  <div class="sheet-actions">
+    <button class="btn primary" id="pdfShare">⤴ Condividi</button>
+    <button class="btn" id="pdfDownload">⬇ Scarica</button>
+  </div>
+  <button class="sheet-item muted" data-close>Chiudi</button>
+</div>
+
+<div class="sheet hidden" id="sheetSettings">
+  <h3>Opzioni</h3>
+  <div class="field">Dopo lo scatto
+    <div class="seg" id="setAfter">
+      <button data-v="review" class="on">Rivedi pagina</button>
+      <button data-v="batch">Scatto continuo</button>
+    </div>
+    <small class="note">In "scatto continuo" il ritaglio automatico viene applicato e puoi modificarlo dopo dalla lista pagine.</small>
+  </div>
+  <div class="field">Filtro predefinito
+    <div class="seg" id="setFilter">
+      <button data-v="original">Originale</button>
+      <button data-v="magic" class="on">Migliorato</button>
+      <button data-v="gray">Grigi</button>
+      <button data-v="bw">B/N</button>
+    </div>
+  </div>
+  <div class="field">Metodo di scatto
+    <div class="seg" id="setMethod">
+      <button data-v="photo" class="on">Foto (max risoluzione)</button>
+      <button data-v="frame">Rapido</button>
+    </div>
+    <small class="note" id="camInfo"></small>
+  </div>
+  <button class="sheet-item muted" data-close>Chiudi</button>
+</div>
+
+<div class="global-busy hidden" id="globalBusy"><div class="spinner"></div><span id="globalBusyMsg">Attendere…</span></div>
+<div class="toast hidden" id="toast"></div>
+
+<input type="file" id="fileImport" accept="image/*" multiple hidden>
+<input type="file" id="fileNative" accept="image/*" capture="environment" hidden>
+
+<script src="js/pdf.js"></script>
+<script src="js/vision.js"></script>
+<script src="js/camera.js"></script>
+<script src="js/editor.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
